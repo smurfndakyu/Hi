@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Live Player</title>
+    <script src="https://cdn.jsdelivr.net/npm/hls.js@latest"></script>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            background: #1a1a2e;
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            font-family: Arial, sans-serif;
+            padding: 20px;
+        }
+
+        .player-container {
+            width: 100%;
+            max-width: 900px;
+            background: #16213e;
+            border-radius: 12px;
+            overflow: hidden;
+            box-shadow: 0 10px 40px rgba(0,0,0,0.5);
+        }
+
+        video {
+            width: 100%;
+            display: block;
+            background: #000;
+        }
+
+        .controls {
+            padding: 15px 20px;
+            display: flex;
+            align-items: center;
+            gap: 15px;
+            flex-wrap: wrap;
+        }
+
+        .live-badge {
+            background: #e94560;
+            color: white;
+            padding: 5px 12px;
+            border-radius: 4px;
+            font-size: 12px;
+            font-weight: bold;
+            animation: pulse 2s infinite;
+        }
+
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.7; }
+        }
+
+        select {
+            background: #0f3460;
+            color: white;
+            border: none;
+            padding: 8px 15px;
+            border-radius: 6px;
+            font-size: 14px;
+            cursor: pointer;
+        }
+
+        select:focus {
+            outline: 2px solid #e94560;
+        }
+
+        .btn {
+            background: #e94560;
+            color: white;
+            border: none;
+            padding: 8px 16px;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 14px;
+            transition: background 0.3s;
+        }
+
+        .btn:hover {
+            background: #ff6b6b;
+        }
+
+        .status {
+            color: #94a3b8;
+            font-size: 13px;
+            margin-left: auto;
+        }
+
+        .behind-warning {
+            background: #ff9800;
+            color: black;
+            padding: 8px 15px;
+            text-align: center;
+            font-size: 13px;
+            cursor: pointer;
+            display: none;
+        }
+
+        .behind-warning:hover {
+            background: #ffb74d;
+        }
+    </style>
+</head>
+<body>
+
+<div class="player-container">
+    <div class="behind-warning" id="behindWarning" onclick="goLive()">
+        ⚠️ You are behind live! Click here to sync to LIVE
+    </div>
+    
+    <video id="video" controls autoplay playsinline></video>
+    
+    <div class="controls">
+        <span class="live-badge" id="liveBadge">● LIVE</span>
+        
+        <select id="qualitySelect">
+            <option value="-1">Auto Quality</option>
+        </select>
+        
+        <button class="btn" onclick="goLive()">Go Live</button>
+        
+        <span class="status" id="status">Connecting...</span>
+    </div>
+</div>
+
+<script>
+    const video = document.getElementById('video');
+    const qualitySelect = document.getElementById('qualitySelect');
+    const status = document.getElementById('status');
+    const liveBadge = document.getElementById('liveBadge');
+    const behindWarning = document.getElementById('behindWarning');
+    
+    const streamUrl = 'https://mini.allinonereborn.fun/jiotv-in4/app/ts_live_1984.m3u8';
+    
+    let hls;
+    const LIVE_THRESHOLD = 15; // seconds behind to show warning
+    const AUTO_SYNC_THRESHOLD = 30; // auto sync if this far behind
+
+    if (Hls.isSupported()) {
+        hls = new Hls({
+            enableWorker: true,
+            lowLatencyMode: true,
+            backBufferLength: 90
+        });
+
+        hls.loadSource(streamUrl);
+        hls.attachMedia(video);
+
+        hls.on(Hls.Events.MANIFEST_PARSED, function(event, data) {
+            status.textContent = 'Stream loaded';
+            populateQualityOptions();
+            video.play().catch(e => console.log('Autoplay blocked'));
+        });
+
+        hls.on(Hls.Events.LEVEL_SWITCHED, function(event, data) {
+            updateQualityDisplay(data.level);
+        });
+
+        hls.on(Hls.Events.ERROR, function(event, data) {
+            if (data.fatal) {
+                status.textContent = 'Error: Retrying...';
+                setTimeout(() => {
+                    hls.loadSource(streamUrl);
+                }, 3000);
+            }
+        });
+
+    } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+        // Safari native HLS
+        video.src = streamUrl;
+        video.addEventListener('loadedmetadata', () => {
+            status.textContent = 'Stream loaded (Native)';
+            video.play();
+        });
+    }
+
+    function populateQualityOptions() {
+        qualitySelect.innerHTML = '<option value="-1">Auto</option>';
+        
+        hls.levels.forEach((level, index) => {
+            const height = level.height || 'Unknown';
+            const bitrate = Math.round(level.bitrate / 1000);
+            const option = document.createElement('option');
+            option.value = index;
+            option.textContent = `${height}p (${bitrate} kbps)`;
+            qualitySelect.appendChild(option);
+        });
+    }
+
+    qualitySelect.addEventListener('change', function() {
+        const level = parseInt(this.value);
+        hls.currentLevel = level;
+        status.textContent = level === -1 ? 'Auto quality' : `Quality: ${hls.levels[level].height}p`;
+    });
+
+    function updateQualityDisplay(levelIndex) {
+        if (levelIndex >= 0 && hls.levels[levelIndex]) {
+            const level = hls.levels[levelIndex];
+            status.textContent = `Playing: ${level.height}p`;
+        }
+    }
+
+    function goLive() {
+        if (hls && hls.liveSyncPosition) {
+            video.currentTime = hls.liveSyncPosition;
+        } else if (video.seekable.length > 0) {
+            video.currentTime = video.seekable.end(0);
+        }
+        behindWarning.style.display = 'none';
+        liveBadge.style.background = '#e94560';
+        liveBadge.textContent = '● LIVE';
+    }
+
+    // Check if behind live
+    setInterval(() => {
+        if (!video.paused && hls && hls.liveSyncPosition) {
+            const behind = hls.liveSyncPosition - video.currentTime;
+            
+            if (behind > AUTO_SYNC_THRESHOLD) {
+                // Auto sync to live
+                goLive();
+            } else if (behind > LIVE_THRESHOLD) {
+                behindWarning.style.display = 'block';
+                liveBadge.style.background = '#ff9800';
+                liveBadge.textContent = `${Math.round(behind)}s behind`;
+            } else {
+                behindWarning.style.display = 'none';
+                liveBadge.style.background = '#e94560';
+                liveBadge.textContent = '● LIVE';
+            }
+        }
+    }, 2000);
+
+    // Keyboard shortcuts
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'l' || e.key === 'L') goLive();
+        if (e.key === ' ') {
+            e.preventDefault();
+            video.paused ? video.play() : video.pause();
+        }
+    });
+</script>
+
+</body>
+</html>
